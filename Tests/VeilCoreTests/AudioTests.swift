@@ -115,8 +115,7 @@ struct AudioTests {
             voiceAmplitudeThreshold: 300,
             preRollMs: 200,
             pauseCommitMs: 500,
-            idleDisconnectSeconds: 5.0,
-            zeroCheckSeconds: 2.0
+            idleDisconnectSeconds: 5.0
         )
 
         let lowNoise = [Int16](repeating: 40, count: 1600) // 100ms non-zero below speech threshold
@@ -153,16 +152,12 @@ struct AudioTests {
         #expect(sawIdle)
     }
 
-    @Test("AudioActivityGate flags persistent all-zero buffers and clears warning on any non-zero audio")
-    func activityGateZeroPermissionWarning() {
-        let gate = AudioActivityGate(sampleRate: 16_000, zeroCheckSeconds: 1.0)
-        let zeros = [Int16](repeating: 0, count: 8_000)
-        #expect(gate.push(zeros).isEmpty)
-        #expect(gate.push(zeros) == [.possiblePermissionDenied])
-        // Should not spam repeat warnings
-        #expect(gate.push(zeros).isEmpty)
-        // Low-level non-zero sample clears warning immediately
-        let quiet = [Int16](repeating: 25, count: 1_600)
-        #expect(gate.push(quiet) == [.audioDetected])
+    @Test("AudioActivityGate treats prolonged silence as idle without false permission errors")
+    func activityGateSilentStreamStaysQuiet() {
+        let gate = AudioActivityGate(sampleRate: 16_000)
+        let zeros = [Int16](repeating: 0, count: 16_000)
+        for _ in 0..<10 {
+            #expect(gate.push(zeros).isEmpty)
+        }
     }
 }

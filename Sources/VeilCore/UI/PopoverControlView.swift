@@ -80,14 +80,22 @@ public struct PopoverControlView: View {
 
             if case .permissionRequired = viewModel.phase {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("检测到全零音频：请在「仅系统音频录制」中勾选 Veil；若刚重新构建且使用 ad-hoc 签名，需先移除再重新勾选（或使用开发者证书签名）。")
+                    Text("请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 Veil（与 Lyre 相同的 ScreenCaptureKit 权限），开启后点重试。")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    Button("打开系统音频录制权限设置") {
-                        viewModel.openSystemAudioPrivacySettings()
+                    HStack(spacing: 8) {
+                        Button("打开录屏与系统录音设置") {
+                            viewModel.openSystemAudioPrivacySettings()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button("重新检测") {
+                            viewModel.retryPermissionCheck()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
                 .padding(.top, 2)
             }

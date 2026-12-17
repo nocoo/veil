@@ -52,9 +52,10 @@ public final class SubtitleEngine {
 
     private var isStarted = false
     private var currentDevice: OutputDeviceSnapshot?
-    private var capturedDeviceUID: String?
-    private var capturedSampleRate: Double = 0
     private var isCapturing = false
+    private var isStartingCapture = false
+    private var permissionDenied = false
+    private var captureTask: Task<Void, Never>?
 
     private var sttSession: RealtimeSttSessionProtocol?
     private var isConnectingStt = false
@@ -63,8 +64,6 @@ public final class SubtitleEngine {
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
     private var idleCloseTask: Task<Void, Never>?
-    private var idleProbeTask: Task<Void, Never>?
-    private var rebindTask: Task<Void, Never>?
     private var tickTask: Task<Void, Never>?
 
     private var phase: PipelinePhase = .idle
@@ -77,7 +76,7 @@ public final class SubtitleEngine {
     public init(
         settings: VeilSettings,
         outputMonitor: OutputDeviceMonitoring = DefaultOutputMonitor(),
-        audioCapture: SystemAudioCapturing = ProcessTapAudioCapture(),
+        audioCapture: SystemAudioCapturing = ScreenCaptureAudioCapture(),
         sttClient: RealtimeSttClientProtocol = LarkyMaiRealtimeClient(),
         translationClient: TranslationClientProtocol = MagpieTranslationClient(),
         larkyResolver: @escaping (VeilSettings) -> ResolvedLarkyConfig = { LarkyConfigResolver.resolve(settings: $0) },
@@ -108,7 +107,7 @@ public final class SubtitleEngine {
         }
         currentDevice = initial
         startTickLoop()
-        reconcileAudioPipeline(forceRebind: false)
+        reconcileAudioPipeline()
     }
 
     public func stop() {
@@ -116,14 +115,10 @@ public final class SubtitleEngine {
         isStarted = false
         tickTask?.cancel()
         tickTask = nil
-        rebindTask?.cancel()
-        rebindTask = nil
         reconnectTask?.cancel()
         reconnectTask = nil
         idleCloseTask?.cancel()
         idleCloseTask = nil
-        idleProbeTask?.cancel()
-        idleProbeTask = nil
         outputMonitor.stop()
         teardownCaptureAndStt(clearSubtitles: false)
         onSnapshot = nil
@@ -154,10 +149,20 @@ public final class SubtitleEngine {
                 phase = .disabled
                 emitSnapshot()
                 return
+            } else {
+                permissionDenied = false
             }
         }
 
-        reconcileAudioPipeline(forceRebind: false)
+        reconcileAudioPipeline()
+        emitSnapshot()
+    }
+
+    public func retryAfterPermissionChange() {
+        permissionDenied = false
+        lastError = nil
+        currentDevice = outputMonitor.currentSnapshot()
+        reconcileAudioPipeline()
         emitSnapshot()
     }
 
@@ -170,8 +175,10 @@ public final class SubtitleEngine {
 
     public func resumeFromSnooze() {
         _ = snoozeController.resume()
+        permissionDenied = false
         lastError = nil
-        reconcileAudioPipeline(forceRebind: false)
+        currentDevice = outputMonitor.currentSnapshot()
+        reconcileAudioPipeline()
         emitSnapshot()
     }
 
@@ -201,10 +208,6 @@ public final class SubtitleEngine {
         handleTick()
     }
 
-    public func injectAudioForTesting(_ samples: [Int16]) {
-        handlePCMFrame(samples)
-    }
-
     private func startTickLoop() {
         tickTask?.cancel()
         tickTask = Task { [weak self] in
@@ -221,7 +224,8 @@ public final class SubtitleEngine {
 
         if snoozeController.refresh() {
             lastError = nil
-            reconcileAudioPipeline(forceRebind: false)
+            currentDevice = outputMonitor.currentSnapshot()
+            reconcileAudioPipeline()
             needsEmit = true
         } else if snoozeController.state.isSnoozed {
             phase = .snoozed(until: snoozeUntilDate())
@@ -242,26 +246,11 @@ public final class SubtitleEngine {
     }
 
     private func handleOutputDeviceChanged(_ snapshot: OutputDeviceSnapshot) {
-        let prev = currentDevice
         currentDevice = snapshot
-        let routeChanged = prev?.deviceUID != snapshot.deviceUID
-            || abs((prev?.nominalSampleRate ?? 0) - snapshot.nominalSampleRate) > 1.0
-
-        if routeChanged && isCapturing && snapshot.isRunning {
-            rebindTask?.cancel()
-            rebindTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                self?.reconcileAudioPipeline(forceRebind: true)
-            }
-            emitSnapshot()
-            return
-        }
-
-        reconcileAudioPipeline(forceRebind: false)
+        reconcileAudioPipeline()
     }
 
-    private func reconcileAudioPipeline(forceRebind: Bool) {
+    private func reconcileAudioPipeline() {
         guard settings.isEnabled else {
             teardownCaptureAndStt(clearSubtitles: true)
             phase = .disabled
@@ -276,12 +265,17 @@ public final class SubtitleEngine {
             return
         }
 
-        guard let device = currentDevice, device.isRunning, !device.deviceUID.isEmpty else {
+        if permissionDenied {
+            phase = .permissionRequired
+            emitSnapshot()
+            return
+        }
+
+        let isAudioActive = (currentDevice?.isRunning == true) || (currentDevice?.hasOtherActiveOutputProcesses == true)
+        guard isAudioActive else {
             stopAudioCapture()
             scheduleGracefulSttClose()
-            if phase != .permissionRequired {
-                phase = .idle
-            }
+            phase = .idle
             emitSnapshot()
             return
         }
@@ -289,32 +283,65 @@ public final class SubtitleEngine {
         idleCloseTask?.cancel()
         idleCloseTask = nil
 
-        let needsStart = !isCapturing
-            || forceRebind
-            || capturedDeviceUID != device.deviceUID
-            || abs(capturedSampleRate - device.nominalSampleRate) > 1.0
+        if !isCapturing && !isStartingCapture {
+            startAudioCapture()
+        }
+        emitSnapshot()
+    }
 
-        if needsStart {
-            stopAudioCapture()
-            activityGate.reset(preservePermissionKnowledge: true)
+    private func startAudioCapture() {
+        isStartingCapture = true
+        activityGate.reset()
+        captureTask?.cancel()
+        captureTask = Task { [weak self, audioCapture] in
             do {
-                try audioCapture.start(outputDeviceUID: device.deviceUID) { [weak self] pcm16 in
-                    Task { @MainActor [weak self] in
-                        self?.handlePCMFrame(pcm16)
+                try await audioCapture.start(
+                    onPCM16: { [weak self] pcm16 in
+                        Task { @MainActor [weak self] in
+                            self?.handlePCMFrame(pcm16)
+                        }
+                    },
+                    onError: { [weak self] err in
+                        Task { @MainActor [weak self] in
+                            self?.handleCaptureError(err)
+                        }
                     }
+                )
+                guard !Task.isCancelled, let self else {
+                    await audioCapture.stop()
+                    return
                 }
-                isCapturing = true
-                capturedDeviceUID = device.deviceUID
-                capturedSampleRate = device.nominalSampleRate
-                lastError = nil
-                if sttSession == nil && !isConnectingStt {
-                    phase = .listening
+                self.isStartingCapture = false
+                self.isCapturing = true
+                self.permissionDenied = false
+                self.lastError = nil
+                if self.sttSession == nil && !self.isConnectingStt {
+                    self.phase = .listening
                 }
+                self.emitSnapshot()
+            } catch is CancellationError {
+                self?.isStartingCapture = false
             } catch {
-                isCapturing = false
-                lastError = error.localizedDescription
-                phase = .error(error.localizedDescription)
+                guard let self else { return }
+                self.isStartingCapture = false
+                self.isCapturing = false
+                self.handleCaptureError(SystemAudioCaptureError.classify(error))
             }
+        }
+    }
+
+    private func handleCaptureError(_ error: SystemAudioCaptureError) {
+        isCapturing = false
+        isStartingCapture = false
+        switch error {
+        case .permissionDenied:
+            permissionDenied = true
+            closeSttSession()
+            phase = .permissionRequired
+            lastError = nil
+        case .noDisplayFound, .streamFailed:
+            lastError = error.localizedDescription
+            phase = .error(error.localizedDescription)
         }
         emitSnapshot()
     }
@@ -325,22 +352,7 @@ public final class SubtitleEngine {
 
         for action in actions {
             switch action {
-            case .audioDetected:
-                if phase == .permissionRequired {
-                    phase = sttSession != nil ? .streaming : .listening
-                    emitSnapshot()
-                }
-
-            case .possiblePermissionDenied:
-                if outputMonitor.currentSnapshot().hasOtherActiveOutputProcesses {
-                    phase = .permissionRequired
-                    emitSnapshot()
-                }
-
             case .activate(let preRoll):
-                if phase == .permissionRequired {
-                    phase = .listening
-                }
                 if sttSession != nil {
                     sttSession?.sendPCM16(preRoll)
                 } else {
@@ -368,7 +380,15 @@ public final class SubtitleEngine {
                 let events = segmenter.onPauseCommit()
                 applySegmenterEvents(events)
                 closeSttSession()
-                probePlaybackAfterIdleDisconnect()
+                let fresh = outputMonitor.currentSnapshot()
+                currentDevice = fresh
+                if !fresh.isRunning && !fresh.hasOtherActiveOutputProcesses {
+                    stopAudioCapture()
+                    phase = .idle
+                } else if isCapturing {
+                    phase = .listening
+                }
+                emitSnapshot()
             }
         }
     }
@@ -566,29 +586,6 @@ public final class SubtitleEngine {
         emitSnapshot()
     }
 
-    private func probePlaybackAfterIdleDisconnect() {
-        // Stopping our private aggregate device lets Core Audio drop IsRunningSomewhere back to 0
-        // if no other app is actively outputting audio.
-        stopAudioCapture()
-        phase = .idle
-        emitSnapshot()
-
-        idleProbeTask?.cancel()
-        idleProbeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let self else { return }
-            guard self.settings.isEnabled, !self.snoozeController.state.isSnoozed else { return }
-            let fresh = self.outputMonitor.currentSnapshot()
-            self.currentDevice = fresh
-            if fresh.isRunning {
-                self.reconcileAudioPipeline(forceRebind: false)
-            } else {
-                self.phase = .idle
-                self.emitSnapshot()
-            }
-        }
-    }
-
     private func scheduleGracefulSttClose() {
         guard sttSession != nil || isConnectingStt else { return }
         sttSession?.commit()
@@ -609,7 +606,6 @@ public final class SubtitleEngine {
     private func scheduleReconnectIfNeeded() {
         guard settings.isEnabled,
               !snoozeController.state.isSnoozed,
-              currentDevice?.isRunning == true,
               isCapturing else {
             return
         }
@@ -631,13 +627,15 @@ public final class SubtitleEngine {
     }
 
     private func stopAudioCapture() {
-        rebindTask?.cancel()
-        rebindTask = nil
+        captureTask?.cancel()
+        captureTask = nil
+        isStartingCapture = false
         if isCapturing {
-            audioCapture.stop()
             isCapturing = false
-            capturedDeviceUID = nil
-            capturedSampleRate = 0
+            let capture = audioCapture
+            Task {
+                await capture.stop()
+            }
         }
     }
 
@@ -655,11 +653,9 @@ public final class SubtitleEngine {
     private func teardownCaptureAndStt(clearSubtitles: Bool) {
         idleCloseTask?.cancel()
         idleCloseTask = nil
-        idleProbeTask?.cancel()
-        idleProbeTask = nil
         stopAudioCapture()
         closeSttSession()
-        activityGate.reset(preservePermissionKnowledge: true)
+        activityGate.reset()
         Task { await translationQueue.cancelAll() }
         if clearSubtitles {
             finalEntries.removeAll()

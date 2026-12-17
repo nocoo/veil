@@ -214,7 +214,7 @@ public enum PipelinePhase: Equatable, Sendable {
         case .listening: return "监听中 · 等待人声"
         case .connecting: return "连接 MAI 转写中…"
         case .streaming: return "实时转译中"
-        case .permissionRequired: return "需要系统音频录制权限"
+        case .permissionRequired: return "需要录屏与系统录音权限"
         case .error(let msg): return "异常：\(msg)"
         }
     }

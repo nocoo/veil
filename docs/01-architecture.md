@@ -6,9 +6,9 @@ Veil is a native macOS menu-bar utility (`LSUIElement = true`) that listens to w
 
 ```mermaid
 flowchart LR
-    OS["Default Output Device\n(Speaker / AirPods / DAC)"] --> Mon["DefaultOutputMonitor\nIsRunningSomewhere + Route"]
-    Mon --> Tap["ProcessTapAudioCapture\nCore Audio Process Tap"]
-    Tap --> Res["PCMResampler\n48/44.1kHz -> 16kHz Mono Int16"]
+    OS["Default Output Device\n(Speaker / AirPods / USB DAC)"] --> Mon["DefaultOutputMonitor\nPlayback Activity + Route"]
+    Mon --> SCK["ScreenCaptureAudioCapture\nScreenCaptureKit SCStream (48kHz)"]
+    SCK --> Res["PCMResampler\n48kHz -> 16kHz Mono Int16"]
     Res --> Gate["AudioActivityGate\nRMS + Pre-Roll + Idle Disconnect"]
     Gate --> STT["LarkyMaiRealtimeClient\nwss://<larky>/mai/v1/realtime"]
     STT --> Seg["SubtitleSegmenter\nDelta/Hypothesis Dedupe + Short-Clause Cut"]
@@ -21,15 +21,13 @@ flowchart LR
 
 ## Key Design Decisions
 
-1. **Core Audio Process Tap over ScreenCaptureKit**:
-   - Captures system playback audio directly via `AudioHardwareCreateProcessTap` + private aggregate device (macOS 14.2+).
-   - Requires only **System Audio Recording Only** (`NSAudioCaptureUsageDescription`), avoiding Screen Recording prompts and dummy video frames.
-   - Automatically tears down and rebinds when `kAudioHardwarePropertyDefaultOutputDevice` or nominal sample rate changes.
-   - Detects silent-zero buffers while hardware is running to warn users when TCC permission is denied.
+1. **ScreenCaptureKit (`SCStream`) Global System Audio Capture (Parity with Lyre & Rosō)**:
+   - Captures system mixdown audio at native 48 kHz (`capturesAudio = true`, `excludesCurrentProcessAudio = true`, minimal 2×2 1fps display filter) and downsamples in user space to 16 kHz mono Int16.
+   - Provides deterministic permission checks (`SCStreamError.userDeclined`) instead of guessing TCC status from silent zero buffers, and transparently survives duplex USB devices and output route hot-swaps.
 2. **Zero-Cost Idle Gating**:
-   - Subscribes to `kAudioDevicePropertyDeviceIsRunningSomewhere` on the default output device.
-   - When idle (`0`), no tap or WebSocket is held open.
-   - When active (`1`), a 400 ms ring buffer holds pre-roll audio until RMS amplitude crosses threshold, then connects Larky MAI WS and flushes pre-roll so the first syllable is preserved.
+   - Subscribes to `kAudioDevicePropertyDeviceIsRunningSomewhere` and checks `kAudioProcessPropertyIsRunningOutput` for non-self processes.
+   - When idle, neither `SCStream` nor WebSocket is held open.
+   - When active, a 400 ms ring buffer holds pre-roll audio until RMS amplitude crosses threshold, then connects Larky MAI WS and flushes pre-roll so the first syllable is preserved.
    - After continuous silence (`idleDisconnectSeconds`, default 20 s), the WebSocket closes cleanly.
 3. **Low-Latency Subtitle Segmentation & Streaming Translation**:
    - Unlike meeting-minutes segmentation (multi-second paragraph settling), `SubtitleSegmenter` emits live interim drafts immediately and graduates short sentences/clauses on sentence punctuation, ~650 ms pauses, or clause boundaries above 60 chars.

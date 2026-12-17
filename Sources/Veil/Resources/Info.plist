@@ -44,8 +44,8 @@
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 
-    <key>NSAudioCaptureUsageDescription</key>
-    <string>Veil captures system audio playback to transcribe and translate live subtitles on screen.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Veil uses ScreenCaptureKit to capture system playback audio for live subtitle transcription and translation.</string>
 
     <key>NSHumanReadableCopyright</key>
     <string>Copyright 2026 nocoo. All rights reserved.</string>

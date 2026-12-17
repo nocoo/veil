@@ -190,9 +190,21 @@ public final class VeilViewModel {
         }
     }
 
+    private var shouldVerifyPermissionOnActivate = false
+
+    public func retryPermissionCheck() {
+        engine.retryAfterPermissionChange()
+    }
+
+    public func handleApplicationDidBecomeActive() {
+        guard shouldVerifyPermissionOnActivate || phase == .permissionRequired else { return }
+        shouldVerifyPermissionOnActivate = false
+        engine.retryAfterPermissionChange()
+    }
+
     public func openSystemAudioPrivacySettings() {
+        shouldVerifyPermissionOnActivate = true
         let candidates = [
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
             "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
             "x-apple.systempreferences:com.apple.preference.security",
         ]

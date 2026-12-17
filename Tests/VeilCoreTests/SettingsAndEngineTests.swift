@@ -38,21 +38,36 @@ private final class FakeOutputMonitor: OutputDeviceMonitoring, @unchecked Sendab
 
 private final class FakeAudioCapture: SystemAudioCapturing, @unchecked Sendable {
     private let lock = NSLock()
-    private var _startedDeviceUIDs: [String] = []
+    private var _startCount = 0
     private var _stopCount = 0
+    private var _failWith: SystemAudioCaptureError?
     private var handler: (@Sendable ([Int16]) -> Void)?
 
-    var startedDeviceUIDs: [String] { lock.withLock { _startedDeviceUIDs } }
+    var startCount: Int { lock.withLock { _startCount } }
     var stopCount: Int { lock.withLock { _stopCount } }
 
-    func start(outputDeviceUID: String, onPCM16: @escaping @Sendable ([Int16]) -> Void) throws {
-        lock.withLock {
-            _startedDeviceUIDs.append(outputDeviceUID)
+    func setFailWith(_ error: SystemAudioCaptureError?) {
+        lock.withLock { _failWith = error }
+    }
+
+    func start(
+        onPCM16: @escaping @Sendable ([Int16]) -> Void,
+        onError: @escaping @Sendable (SystemAudioCaptureError) -> Void
+    ) async throws {
+        let err: SystemAudioCaptureError? = lock.withLock {
+            _startCount += 1
+            if let fail = _failWith {
+                return fail
+            }
             handler = onPCM16
+            return nil
+        }
+        if let err {
+            throw err
         }
     }
 
-    func stop() {
+    func stop() async {
         lock.withLock {
             _stopCount += 1
             handler = nil
@@ -220,7 +235,7 @@ struct SettingsAndEngineTests {
 
         // 1. Hardware idle -> zero capture, zero STT connection
         #expect(vm.phase == .idle)
-        #expect(capture.startedDeviceUIDs.isEmpty)
+        #expect(capture.startCount == 0)
         #expect(sttClient.connectCount == 0)
 
         // 2. Output starts playing -> capture starts, waits for voice
@@ -231,8 +246,8 @@ struct SettingsAndEngineTests {
             isRunning: true,
             nominalSampleRate: 48_000
         ))
-        try await Task.sleep(nanoseconds: 30_000_000)
-        #expect(capture.startedDeviceUIDs == ["BuiltInSpeaker"])
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(capture.startCount == 1)
         #expect(vm.phase == .listening)
         #expect(sttClient.connectCount == 0)
 
@@ -261,6 +276,7 @@ struct SettingsAndEngineTests {
 
         // 6. Snooze tears down capture & STT and hides subtitles
         vm.snooze(for: .fiveMinutes)
+        try await Task.sleep(nanoseconds: 30_000_000)
         #expect(vm.snoozeState.isSnoozed)
         #expect(capture.stopCount >= 1)
         #expect(sttClient.lastSession?.closed == true)
@@ -276,8 +292,52 @@ struct SettingsAndEngineTests {
         // 8. Snooze expiration automatically resumes capture
         clock.advance(by: 5 * 60 + 2)
         engine.handleTickForTesting()
+        try await Task.sleep(nanoseconds: 50_000_000)
         #expect(!vm.snoozeState.isSnoozed)
-        #expect(capture.startedDeviceUIDs.count == 2)
+        #expect(capture.startCount == 2)
+    }
+
+    @MainActor
+    @Test("SubtitleEngine reports permissionRequired only on real ScreenCaptureKit denial and recovers on retry")
+    func permissionDenialAndRetry() async throws {
+        let suiteName = "ai.hexly.veil.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            let plistPath = (NSHomeDirectory() as NSString)
+                .appendingPathComponent("Library/Preferences/\(suiteName).plist")
+            try? FileManager.default.removeItem(atPath: plistPath)
+        }
+
+        let monitor = FakeOutputMonitor(initial: OutputDeviceSnapshot(
+            deviceID: 1,
+            deviceUID: "Speaker",
+            deviceName: "Speaker",
+            isRunning: true,
+            nominalSampleRate: 48_000
+        ))
+        let capture = FakeAudioCapture()
+        capture.setFailWith(.permissionDenied)
+        let store = VeilSettingsStore(userDefaults: defaults)
+        let engine = SubtitleEngine(
+            settings: VeilSettings(),
+            outputMonitor: monitor,
+            audioCapture: capture,
+            sttClient: FakeSttClient(),
+            translationClient: InstantTranslator()
+        )
+        let vm = VeilViewModel(store: store, engine: engine)
+        vm.start()
+        defer { vm.stop() }
+
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(vm.phase == .permissionRequired)
+
+        // Grant permission and retry -> transitions cleanly to listening
+        capture.setFailWith(nil)
+        vm.retryPermissionCheck()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(vm.phase == .listening)
     }
 }
 

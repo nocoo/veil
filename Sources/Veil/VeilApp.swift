@@ -47,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    nonisolated func applicationDidBecomeActive(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            viewModel.handleApplicationDidBecomeActive()
+        }
+    }
+
     nonisolated func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
             if let button = statusItem?.button,

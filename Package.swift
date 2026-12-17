@@ -19,6 +19,8 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("CoreAudio"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("SwiftUI"),
             ]
         ),
