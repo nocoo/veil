@@ -6,6 +6,7 @@ public struct OutputDeviceSnapshot: Equatable, Sendable {
     public let deviceUID: String
     public let deviceName: String
     public let isRunning: Bool
+    public let hasOtherActiveOutputProcesses: Bool
     public let nominalSampleRate: Double
 
     public init(
@@ -13,12 +14,14 @@ public struct OutputDeviceSnapshot: Equatable, Sendable {
         deviceUID: String,
         deviceName: String,
         isRunning: Bool,
+        hasOtherActiveOutputProcesses: Bool? = nil,
         nominalSampleRate: Double
     ) {
         self.deviceID = deviceID
         self.deviceUID = deviceUID
         self.deviceName = deviceName
         self.isRunning = isRunning
+        self.hasOtherActiveOutputProcesses = hasOtherActiveOutputProcesses ?? isRunning
         self.nominalSampleRate = nominalSampleRate
     }
 }
@@ -176,16 +179,78 @@ public final class DefaultOutputMonitor: OutputDeviceMonitoring, @unchecked Send
                 deviceUID: "",
                 deviceName: "无输出设备",
                 isRunning: false,
+                hasOtherActiveOutputProcesses: false,
                 nominalSampleRate: 48_000
             )
         }
+        let running = Self.isDeviceRunningSomewhere(deviceID)
         return OutputDeviceSnapshot(
             deviceID: deviceID,
             deviceUID: Self.deviceStringProperty(deviceID, selector: kAudioDevicePropertyDeviceUID) ?? "",
             deviceName: Self.deviceStringProperty(deviceID, selector: kAudioDevicePropertyDeviceNameCFString) ?? "Default Output",
-            isRunning: Self.isDeviceRunningSomewhere(deviceID),
+            isRunning: running,
+            hasOtherActiveOutputProcesses: Self.hasOtherActiveOutputProcesses(fallback: running),
             nominalSampleRate: Self.nominalSampleRate(deviceID)
         )
+    }
+
+    public static func hasOtherActiveOutputProcesses(fallback: Bool) -> Bool {
+        var listSize: UInt32 = 0
+        var listAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &listAddress,
+            0,
+            nil,
+            &listSize
+        ) == noErr, listSize > 0 else {
+            return fallback
+        }
+
+        let count = Int(listSize) / MemoryLayout<AudioObjectID>.size
+        var objects = [AudioObjectID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &listAddress,
+            0,
+            nil,
+            &listSize,
+            &objects
+        ) == noErr else {
+            return fallback
+        }
+
+        let selfPID = getpid()
+        for obj in objects {
+            var isOut: UInt32 = 0
+            var outSize = UInt32(MemoryLayout<UInt32>.size)
+            var outAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyIsRunningOutput,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            guard AudioObjectGetPropertyData(obj, &outAddr, 0, nil, &outSize, &isOut) == noErr,
+                  isOut != 0 else {
+                continue
+            }
+            var pid: pid_t = 0
+            var pidSize = UInt32(MemoryLayout<pid_t>.size)
+            var pidAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyPID,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            if AudioObjectGetPropertyData(obj, &pidAddr, 0, nil, &pidSize, &pid) == noErr,
+               pid == selfPID {
+                continue
+            }
+            return true
+        }
+        return false
     }
 
     public static func defaultOutputDeviceID() -> AudioObjectID {

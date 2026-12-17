@@ -1,6 +1,7 @@
 import Foundation
 
 public enum AudioGateAction: Equatable, Sendable {
+    case audioDetected
     case activate(preRoll: [Int16])
     case forward([Int16])
     case commitPause
@@ -30,7 +31,7 @@ public final class AudioActivityGate: @unchecked Sendable {
         preRollMs: Int = 400,
         pauseCommitMs: Int = 650,
         idleDisconnectSeconds: Double = 20.0,
-        zeroCheckSeconds: Double = 3.0
+        zeroCheckSeconds: Double = 5.0
     ) {
         self.sampleRate = sampleRate
         self.voiceAmplitudeThreshold = voiceAmplitudeThreshold
@@ -65,10 +66,16 @@ public final class AudioActivityGate: @unchecked Sendable {
             if amp > peak { peak = amp }
         }
 
+        var actions: [AudioGateAction] = []
+
         if peak > 0 {
+            let clearedWarning = permissionWarningEmitted
             hasEverSeenNonZero = true
             consecutiveZeroSamples = 0
             permissionWarningEmitted = false
+            if clearedWarning {
+                actions.append(.audioDetected)
+            }
         } else if !hasEverSeenNonZero {
             consecutiveZeroSamples += samples.count
             if consecutiveZeroSamples >= zeroCheckThresholdSamples && !permissionWarningEmitted {
@@ -78,7 +85,6 @@ public final class AudioActivityGate: @unchecked Sendable {
         }
 
         let isVoiced = peak >= Int32(voiceAmplitudeThreshold)
-        var actions: [AudioGateAction] = []
 
         if !isStreaming {
             appendPreRoll(samples)

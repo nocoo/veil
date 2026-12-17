@@ -70,7 +70,11 @@ public final class PCMResampler: @unchecked Sendable {
         return out
     }
 
-    public func process(audioBufferList: UnsafePointer<AudioBufferList>, format: AudioStreamBasicDescription) -> [Int16] {
+    public func process(
+        audioBufferList: UnsafePointer<AudioBufferList>,
+        format: AudioStreamBasicDescription,
+        bufferStartIndex: Int = 0
+    ) -> [Int16] {
         let srcRate = format.mSampleRate > 0 ? format.mSampleRate : 48_000.0
         let channels = max(1, Int(format.mChannelsPerFrame))
         let isFloat = (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0
@@ -78,49 +82,53 @@ public final class PCMResampler: @unchecked Sendable {
         let bitsPerChannel = Int(format.mBitsPerChannel)
 
         let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: audioBufferList))
-        guard !buffers.isEmpty else { return [] }
+        guard bufferStartIndex >= 0, bufferStartIndex < buffers.count else { return [] }
 
         var mono = [Float]()
         if isFloat && bitsPerChannel == 32 {
             if isNonInterleaved {
-                guard let firstData = buffers[0].mData else { return [] }
-                let frameCount = Int(buffers[0].mDataByteSize) / MemoryLayout<Float>.size
+                let endIdx = min(buffers.count, bufferStartIndex + channels)
+                guard let firstData = buffers[bufferStartIndex].mData else { return [] }
+                let frameCount = Int(buffers[bufferStartIndex].mDataByteSize) / MemoryLayout<Float>.size
                 guard frameCount > 0 else { return [] }
                 mono = [Float](repeating: 0, count: frameCount)
-                let bufCount = buffers.count
-                let invCount = 1.0 / Float(max(1, bufCount))
+                let bufCount = max(1, endIdx - bufferStartIndex)
+                let invCount = 1.0 / Float(bufCount)
                 if bufCount == 1 {
                     let src = firstData.assumingMemoryBound(to: Float.self)
                     for i in 0..<frameCount {
                         mono[i] = src[i]
                     }
                 } else {
-                    for ch in 0..<bufCount {
-                        guard let chData = buffers[ch].mData else { continue }
+                    for offset in 0..<bufCount {
+                        let buf = buffers[bufferStartIndex + offset]
+                        guard let chData = buf.mData else { continue }
                         let src = chData.assumingMemoryBound(to: Float.self)
-                        let chFrames = min(frameCount, Int(buffers[ch].mDataByteSize) / MemoryLayout<Float>.size)
+                        let chFrames = min(frameCount, Int(buf.mDataByteSize) / MemoryLayout<Float>.size)
                         for i in 0..<chFrames {
                             mono[i] += src[i] * invCount
                         }
                     }
                 }
             } else {
-                guard let data = buffers[0].mData else { return [] }
-                let totalFloats = Int(buffers[0].mDataByteSize) / MemoryLayout<Float>.size
-                let frameCount = totalFloats / channels
+                let buf = buffers[bufferStartIndex]
+                guard let data = buf.mData else { return [] }
+                let bufChannels = max(1, Int(buf.mNumberChannels))
+                let totalFloats = Int(buf.mDataByteSize) / MemoryLayout<Float>.size
+                let frameCount = totalFloats / bufChannels
                 guard frameCount > 0 else { return [] }
                 let src = data.assumingMemoryBound(to: Float.self)
                 mono = [Float](repeating: 0, count: frameCount)
-                if channels == 1 {
+                if bufChannels == 1 {
                     for i in 0..<frameCount {
                         mono[i] = src[i]
                     }
                 } else {
-                    let invCh = 1.0 / Float(channels)
+                    let invCh = 1.0 / Float(bufChannels)
                     for i in 0..<frameCount {
                         var sum: Float = 0
-                        let base = i * channels
-                        for c in 0..<channels {
+                        let base = i * bufChannels
+                        for c in 0..<bufChannels {
                             sum += src[base + c]
                         }
                         mono[i] = sum * invCh
@@ -128,17 +136,19 @@ public final class PCMResampler: @unchecked Sendable {
                 }
             }
         } else if !isFloat && bitsPerChannel == 16 {
-            guard let data = buffers[0].mData else { return [] }
-            let totalSamples = Int(buffers[0].mDataByteSize) / MemoryLayout<Int16>.size
-            let frameCount = totalSamples / channels
+            let buf = buffers[bufferStartIndex]
+            guard let data = buf.mData else { return [] }
+            let bufChannels = max(1, Int(buf.mNumberChannels))
+            let totalSamples = Int(buf.mDataByteSize) / MemoryLayout<Int16>.size
+            let frameCount = totalSamples / bufChannels
             guard frameCount > 0 else { return [] }
             let src = data.assumingMemoryBound(to: Int16.self)
             mono = [Float](repeating: 0, count: frameCount)
-            let invScale = 1.0 / (32768.0 * Float(channels))
+            let invScale = 1.0 / (32768.0 * Float(bufChannels))
             for i in 0..<frameCount {
                 var sum: Float = 0
-                let base = i * channels
-                for c in 0..<channels {
+                let base = i * bufChannels
+                for c in 0..<bufChannels {
                     sum += Float(src[base + c])
                 }
                 mono[i] = sum * invScale

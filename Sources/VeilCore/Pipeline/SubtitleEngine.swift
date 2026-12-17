@@ -325,9 +325,17 @@ public final class SubtitleEngine {
 
         for action in actions {
             switch action {
+            case .audioDetected:
+                if phase == .permissionRequired {
+                    phase = sttSession != nil ? .streaming : .listening
+                    emitSnapshot()
+                }
+
             case .possiblePermissionDenied:
-                phase = .permissionRequired
-                emitSnapshot()
+                if outputMonitor.currentSnapshot().hasOtherActiveOutputProcesses {
+                    phase = .permissionRequired
+                    emitSnapshot()
+                }
 
             case .activate(let preRoll):
                 if phase == .permissionRequired {

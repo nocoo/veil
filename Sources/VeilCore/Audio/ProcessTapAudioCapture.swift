@@ -108,6 +108,11 @@ public final class ProcessTapAudioCapture: SystemAudioCapturing, @unchecked Send
             }
             aggregateDeviceID = createdAggregateID
 
+            // Duplex output devices (e.g. USB speakers/headsets with built-in mics) expose their
+            // own hardware input buffers before the appended process tap stream in inInputData.
+            let isNonInterleaved = (tapFormat.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+            let tapBufferCount = isNonInterleaved ? max(1, Int(tapFormat.mChannelsPerFrame)) : 1
+
             let capturedFormat = tapFormat
             let resampler = self.resampler
             var createdIOProcID: AudioDeviceIOProcID?
@@ -116,7 +121,13 @@ public final class ProcessTapAudioCapture: SystemAudioCapturing, @unchecked Send
                 createdAggregateID,
                 callbackQueue
             ) { _, inInputData, _, _, _ in
-                let pcm16 = resampler.process(audioBufferList: inInputData, format: capturedFormat)
+                let totalBuffers = Int(inInputData.pointee.mNumberBuffers)
+                let tapBufferStartIndex = max(0, totalBuffers - tapBufferCount)
+                let pcm16 = resampler.process(
+                    audioBufferList: inInputData,
+                    format: capturedFormat,
+                    bufferStartIndex: tapBufferStartIndex
+                )
                 if !pcm16.isEmpty {
                     onPCM16(pcm16)
                 }
@@ -126,6 +137,12 @@ public final class ProcessTapAudioCapture: SystemAudioCapturing, @unchecked Send
                 throw SystemAudioCaptureError.createIOProcFailed(ioStatus)
             }
             ioProcID = procID
+
+            Self.configureTapOnlyInputStreamUsage(
+                aggregateDeviceID: createdAggregateID,
+                ioProcID: procID,
+                tapStreamCount: 1
+            )
 
             let startStatus = AudioDeviceStart(createdAggregateID, procID)
             guard startStatus == noErr else {
@@ -184,5 +201,58 @@ public final class ProcessTapAudioCapture: SystemAudioCapturing, @unchecked Send
             return asbd
         }
         return asbd
+    }
+
+    private static func configureTapOnlyInputStreamUsage(
+        aggregateDeviceID: AudioObjectID,
+        ioProcID: AudioDeviceIOProcID,
+        tapStreamCount: Int
+    ) {
+        var streamListSize: UInt32 = 0
+        var streamsAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyDataSize(aggregateDeviceID, &streamsAddress, 0, nil, &streamListSize) == noErr else {
+            return
+        }
+        let totalStreams = Int(streamListSize) / MemoryLayout<AudioObjectID>.size
+        guard totalStreams > tapStreamCount else { return }
+
+        guard let streamIsOnOffset = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn) else {
+            return
+        }
+        let byteCount = streamIsOnOffset + totalStreams * MemoryLayout<UInt32>.size
+        let raw = UnsafeMutableRawPointer.allocate(
+            byteCount: byteCount,
+            alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment
+        )
+        defer { raw.deallocate() }
+        raw.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
+
+        let usage = raw.bindMemory(to: AudioHardwareIOProcStreamUsage.self, capacity: 1)
+        usage.pointee.mIOProc = unsafeBitCast(ioProcID, to: UnsafeMutableRawPointer.self)
+        usage.pointee.mNumberStreams = UInt32(totalStreams)
+
+        let tapStartStream = max(0, totalStreams - tapStreamCount)
+        let flags = raw.advanced(by: streamIsOnOffset).bindMemory(to: UInt32.self, capacity: totalStreams)
+        for i in 0..<totalStreams {
+            flags[i] = i >= tapStartStream ? 1 : 0
+        }
+
+        var usageAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyIOProcStreamUsage,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        _ = AudioObjectSetPropertyData(
+            aggregateDeviceID,
+            &usageAddress,
+            0,
+            nil,
+            UInt32(byteCount),
+            raw
+        )
     }
 }

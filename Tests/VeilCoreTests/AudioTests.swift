@@ -62,6 +62,52 @@ struct AudioTests {
         #expect(abs(Int(out[0]) - 16384) <= 2)
     }
 
+    @Test("PCMResampler reads appended tap buffer when duplex sub-device precedes it")
+    func processDuplexSubDeviceOffset() {
+        let resampler = PCMResampler(targetRate: 16_000)
+        var silentMic = [Float](repeating: 0.0, count: 96)
+        var tapAudio = [Float](repeating: 0.5, count: 96)
+        let asbd = AudioStreamBasicDescription(
+            mSampleRate: 48_000,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+
+        let listSize = MemoryLayout<AudioBufferList>.size + MemoryLayout<AudioBuffer>.size
+        let rawList = UnsafeMutableRawPointer.allocate(
+            byteCount: listSize,
+            alignment: MemoryLayout<AudioBufferList>.alignment
+        )
+        defer { rawList.deallocate() }
+        let ablPtr = rawList.bindMemory(to: AudioBufferList.self, capacity: 1)
+        ablPtr.pointee.mNumberBuffers = 2
+
+        let out: [Int16] = silentMic.withUnsafeMutableBufferPointer { micBuf in
+            tapAudio.withUnsafeMutableBufferPointer { tapBuf in
+                let buffers = UnsafeMutableAudioBufferListPointer(ablPtr)
+                buffers[0] = AudioBuffer(
+                    mNumberChannels: 2,
+                    mDataByteSize: UInt32(micBuf.count * MemoryLayout<Float>.size),
+                    mData: micBuf.baseAddress
+                )
+                buffers[1] = AudioBuffer(
+                    mNumberChannels: 2,
+                    mDataByteSize: UInt32(tapBuf.count * MemoryLayout<Float>.size),
+                    mData: tapBuf.baseAddress
+                )
+                return resampler.process(audioBufferList: ablPtr, format: asbd, bufferStartIndex: 1)
+            }
+        }
+        #expect(out.count == 16)
+        #expect(abs(Int(out[0]) - 16384) <= 2)
+    }
+
     @Test("AudioActivityGate buffers pre-roll, activates on voice, commits pause, and idles out")
     func activityGateLifecycle() {
         let gate = AudioActivityGate(
@@ -107,7 +153,7 @@ struct AudioTests {
         #expect(sawIdle)
     }
 
-    @Test("AudioActivityGate flags persistent all-zero buffers as possible permission denial")
+    @Test("AudioActivityGate flags persistent all-zero buffers and clears warning on any non-zero audio")
     func activityGateZeroPermissionWarning() {
         let gate = AudioActivityGate(sampleRate: 16_000, zeroCheckSeconds: 1.0)
         let zeros = [Int16](repeating: 0, count: 8_000)
@@ -115,5 +161,8 @@ struct AudioTests {
         #expect(gate.push(zeros) == [.possiblePermissionDenied])
         // Should not spam repeat warnings
         #expect(gate.push(zeros).isEmpty)
+        // Low-level non-zero sample clears warning immediately
+        let quiet = [Int16](repeating: 25, count: 1_600)
+        #expect(gate.push(quiet) == [.audioDetected])
     }
 }

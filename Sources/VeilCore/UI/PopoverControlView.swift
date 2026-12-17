@@ -79,11 +79,16 @@ public struct PopoverControlView: View {
             }
 
             if case .permissionRequired = viewModel.phase {
-                Button("前往系统设置授予“系统音频录制”权限") {
-                    viewModel.openSystemAudioPrivacySettings()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("检测到全零音频：请在「仅系统音频录制」中勾选 Veil；若刚重新构建且使用 ad-hoc 签名，需先移除再重新勾选（或使用开发者证书签名）。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Button("打开系统音频录制权限设置") {
+                        viewModel.openSystemAudioPrivacySettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
                 .padding(.top, 2)
             }
 
