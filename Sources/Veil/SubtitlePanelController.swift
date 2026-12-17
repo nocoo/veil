@@ -100,36 +100,49 @@ final class SubtitlePanelController: NSObject, NSWindowDelegate {
         guard let screen = targetScreen() else { return }
         let visibleFrame = screen.visibleFrame
         let style = viewModel.settings.style
-        let maxContentWidth = max(280, visibleFrame.width * style.maxWidthRatio)
+        let maxContentWidth = min(visibleFrame.width - 40, max(280, floor(visibleFrame.width * style.maxWidthRatio)))
+        let panelWidth = maxContentWidth + 24
+        let maxPanelHeight = max(140, floor(visibleFrame.height * 0.45))
 
         let rootView = SubtitleOverlayView(viewModel: viewModel, maxContentWidth: maxContentWidth)
+        let hosting: NSHostingView<SubtitleOverlayView>
         if let existing = hostingView {
             existing.rootView = rootView
+            hosting = existing
         } else {
-            let hosting = NSHostingView(rootView: rootView)
-            hosting.translatesAutoresizingMaskIntoConstraints = true
-            panel.contentView = hosting
-            hostingView = hosting
+            let created = NSHostingView(rootView: rootView)
+            // Prevent NSHostingView from overriding NSPanel frame with unconstrained vertical constraints.
+            created.sizingOptions = []
+            created.translatesAutoresizingMaskIntoConstraints = true
+            created.autoresizingMask = [.width, .height]
+            panel.contentView = created
+            hostingView = created
+            hosting = created
         }
 
-        hostingView?.layoutSubtreeIfNeeded()
-        let fitted = hostingView?.fittingSize ?? NSSize(width: maxContentWidth, height: 96)
-        let panelWidth = min(visibleFrame.width - 16, max(260, ceil(fitted.width)))
-        let panelHeight = min(visibleFrame.height - 24, max(48, ceil(fitted.height)))
+        // Measure fitted height at the exact target width so multi-line text never wraps into a tall narrow strip.
+        hosting.frame = NSRect(x: 0, y: 0, width: panelWidth, height: maxPanelHeight)
+        hosting.layoutSubtreeIfNeeded()
+        let fittedHeight = hosting.fittingSize.height
+        let panelHeight = min(maxPanelHeight, max(56, ceil(fittedHeight)))
+
+        panel.contentMinSize = NSSize(width: 260, height: 48)
+        panel.contentMaxSize = NSSize(width: visibleFrame.width - 16, height: maxPanelHeight)
 
         let centerX = visibleFrame.midX + visibleFrame.width * style.horizontalOffsetRatio
         let originX = min(
             visibleFrame.maxX - panelWidth - 8,
-            max(visibleFrame.minX + 8, centerX - panelWidth / 2)
+            max(visibleFrame.minX + 8, floor(centerX - panelWidth / 2))
         )
         let originY = min(
             visibleFrame.maxY - panelHeight - 8,
-            max(visibleFrame.minY + 8, visibleFrame.minY + visibleFrame.height * style.bottomOffsetRatio)
+            max(visibleFrame.minY + 8, floor(visibleFrame.minY + visibleFrame.height * style.bottomOffsetRatio))
         )
 
         let nextFrame = NSRect(x: originX, y: originY, width: panelWidth, height: panelHeight)
         isProgrammaticFrameUpdate = true
         panel.setFrame(nextFrame, display: true)
+        hosting.frame = NSRect(origin: .zero, size: nextFrame.size)
         isProgrammaticFrameUpdate = false
 
         if !panel.isVisible {

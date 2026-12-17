@@ -14,3 +14,10 @@ Accident narratives for this repo.
 - **Why:** Combining a duplex output sub-device with a `CATapDescription` in an Aggregate Device places the sub-device's hardware mic input stream at `inInputData.buffers[0]` and the process tap stream at `buffers[1]`. `PCMResampler.process` hardcoded `buffers[0]`, reading the silent/unauthorized mic stream instead of the tap. Ad-hoc rebuilds (`--sign -`) also rotated the bundle CDHash and invalidated prior TCC entries.
 - **Follow-up:** Migrated audio capture from Core Audio Process Tap to `ScreenCaptureKit` (`SCStream`, matching `lyre` and `roso`) with deterministic `SCStreamError.userDeclined` permission detection, removed heuristic zero-buffer permission guessing from `AudioActivityGate`, and added `permissionDenialAndRetry` + duplex resampler regression tests.
 
+## 2026-12-17: Floating subtitle NSPanel exploded to 3056px height and rendered off-screen
+
+- **What:** While live streaming transcription was active (`onscreen=1`), no subtitles were visible on screen; `CGWindowListCopyWindowInfo` showed the layer-1000 `SubtitlePanel` had bounds `883 × 3056` at `Y=1219`, pushing centered caption text far below the 1440px display.
+- **Why:** `NSHostingView` kept its default `sizingOptions`, and `fittingSize` was measured before assigning a bounded width to `hosting.frame`, causing SwiftUI's `fixedSize(horizontal: false, vertical: true)` text layout to expand vertically and override `NSPanel.setFrame`.
+- **Follow-up:** Set `hosting.sizingOptions = []`, assign the exact target `panelWidth` before calling `layoutSubtreeIfNeeded()` / `fittingSize`, cap `panelHeight` and `contentMaxSize.height` to 45% of `visibleFrame.height`, and clamp per-entry text to `.lineLimit(4)`.
+
+

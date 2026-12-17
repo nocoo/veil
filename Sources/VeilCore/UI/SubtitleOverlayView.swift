@@ -40,7 +40,8 @@ public struct SubtitleOverlayView: View {
             }
         }
         .padding(viewModel.isEditingLayout ? 10 : 4)
-        .frame(maxWidth: maxContentWidth + 24)
+        .frame(width: maxContentWidth + 24, alignment: .bottom)
+        .fixedSize(horizontal: false, vertical: true)
         .animation(.easeOut(duration: 0.16), value: entries)
     }
 
@@ -192,6 +193,8 @@ public struct SubtitleOverlayView: View {
         let core = Text(text)
             .font(baseFont)
             .foregroundStyle(color.opacity(dimmed ? 0.72 : 1.0))
+            .lineLimit(4)
+            .truncationMode(.head)
             .fixedSize(horizontal: false, vertical: true)
 
         Group {
@@ -225,6 +228,8 @@ public struct SubtitleOverlayView: View {
                 Text(text)
                     .font(font)
                     .foregroundStyle(outlineColor)
+                    .lineLimit(4)
+                    .truncationMode(.head)
                     .fixedSize(horizontal: false, vertical: true)
                     .offset(x: offsets[idx].0, y: offsets[idx].1)
             }
