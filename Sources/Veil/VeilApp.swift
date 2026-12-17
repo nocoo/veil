@@ -6,13 +6,20 @@ import VeilCore
 @main
 struct VeilApp {
     @MainActor
+    private static var retainedDelegate: AppDelegate?
+
+    @MainActor
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 
+        // NSApplication.delegate is weak; retain explicitly so Swift 6 release ARC cannot release it before/during app.run().
         let delegate = AppDelegate()
+        retainedDelegate = delegate
         app.delegate = delegate
-        app.run()
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
     }
 }
 
@@ -25,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var settingsWindow: NSWindow?
 
     nonisolated func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             setupStatusItem()
             setupPopover()
             panelController = SubtitlePanelController(viewModel: viewModel)
@@ -35,14 +42,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     nonisolated func applicationWillTerminate(_ notification: Notification) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             viewModel.stop()
         }
     }
 
+    nonisolated func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            if let button = statusItem?.button,
+               let window = button.window,
+               window.frame.height > 0,
+               window.isVisible {
+                togglePopover()
+            } else {
+                openSettingsWindow()
+            }
+        }
+        return true
+    }
+
     private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        guard let button = statusItem?.button else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "ai.hexly.veil.statusitem"
+        item.isVisible = true
+        statusItem = item
+        guard let button = item.button else { return }
 
         button.imagePosition = .imageLeading
         button.action = #selector(handleStatusItemClick(_:))
@@ -98,7 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.image = image
 
         let badge = viewModel.menuBarStatusBadge
-        button.title = badge.isEmpty ? "" : " \(badge)"
+        if image == nil {
+            button.title = badge.isEmpty ? "Veil" : "Veil \(badge)"
+        } else {
+            button.title = badge.isEmpty ? "" : " \(badge)"
+        }
         button.toolTip = "Veil · \(viewModel.phase.statusTitle)"
     }
 

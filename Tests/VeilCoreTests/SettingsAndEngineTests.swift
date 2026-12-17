@@ -144,7 +144,12 @@ struct SettingsAndEngineTests {
     func settingsPersistence() {
         let suiteName = "ai.hexly.veil.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            let plistPath = (NSHomeDirectory() as NSString)
+                .appendingPathComponent("Library/Preferences/\(suiteName).plist")
+            try? FileManager.default.removeItem(atPath: plistPath)
+        }
 
         let store = VeilSettingsStore(userDefaults: defaults)
         var settings = VeilSettings()
@@ -167,7 +172,12 @@ struct SettingsAndEngineTests {
     func engineEndToEndPipeline() async throws {
         let suiteName = "ai.hexly.veil.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            let plistPath = (NSHomeDirectory() as NSString)
+                .appendingPathComponent("Library/Preferences/\(suiteName).plist")
+            try? FileManager.default.removeItem(atPath: plistPath)
+        }
 
         let initialDevice = OutputDeviceSnapshot(
             deviceID: 1,
