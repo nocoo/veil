@@ -11,19 +11,39 @@ public struct SubtitleOverlayView: View {
 
     public var body: some View {
         let style = viewModel.settings.style
-        let entries = viewModel.displayEntries
+        let caption = viewModel.renderedCaption
+        let isEditing = viewModel.isEditingLayout
 
         VStack(spacing: 8) {
-            if viewModel.isEditingLayout {
+            if isEditing {
                 layoutToolbar
             }
 
-            if !entries.isEmpty {
+            if !caption.isEmpty {
                 VStack(spacing: 6) {
-                    ForEach(entries) { entry in
-                        subtitleBlock(entry: entry, style: style)
+                    ForEach(Array(caption.primaryLines.enumerated()), id: \.offset) { _, line in
+                        styledText(
+                            line,
+                            size: style.translationFontSize,
+                            weight: style.fontWeight.swiftUIWeight,
+                            color: style.translationColor.swiftUIColor,
+                            style: style,
+                            dimmed: false
+                        )
+                    }
+
+                    if let sourceLine = caption.liveSourceLine, !sourceLine.isEmpty {
+                        styledText(
+                            sourceLine,
+                            size: style.sourceFontSize,
+                            weight: .regular,
+                            color: style.sourceColor.swiftUIColor,
+                            style: style,
+                            dimmed: caption.liveSourceIsDraft
+                        )
                     }
                 }
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, style.horizontalPadding)
                 .padding(.vertical, style.verticalPadding)
                 .frame(maxWidth: maxContentWidth)
@@ -32,22 +52,28 @@ public struct SubtitleOverlayView: View {
                         .fill(style.backgroundColor.swiftUIColor)
                 )
                 .overlay {
-                    if viewModel.isEditingLayout {
+                    if isEditing {
                         RoundedRectangle(cornerRadius: style.backgroundCornerRadius, style: .continuous)
-                            .strokeBorder(Color.accentColor.opacity(0.9), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                            .strokeBorder(
+                                Color.accentColor.opacity(0.9),
+                                style: StrokeStyle(lineWidth: 2, dash: [6, 4])
+                            )
                     }
                 }
             }
         }
-        .padding(viewModel.isEditingLayout ? 10 : 4)
-        .frame(width: maxContentWidth + 24, alignment: .bottom)
-        .fixedSize(horizontal: false, vertical: true)
-        .animation(.easeOut(duration: 0.16), value: entries)
+        .padding(.horizontal, 12)
+        .padding(.vertical, isEditing ? 10 : 12)
+        .frame(
+            maxWidth: maxContentWidth + 24,
+            maxHeight: isEditing ? nil : .infinity,
+            alignment: .bottom
+        )
     }
 
     private var layoutToolbar: some View {
         HStack(spacing: 10) {
-            Label("拖动移动字幕位置", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+            Label("拖动移动字幕位置（跨屏拖放即锁定该屏）", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white)
 
@@ -101,83 +127,12 @@ public struct SubtitleOverlayView: View {
         .padding(.vertical, 6)
         .background(
             Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.82))
+                .fill(Color.black.opacity(0.84))
         )
         .overlay(
             Capsule(style: .continuous)
                 .stroke(Color.white.opacity(0.18), lineWidth: 1)
         )
-    }
-
-    @ViewBuilder
-    private func subtitleBlock(entry: SubtitleEntry, style: SubtitleStyle) -> some View {
-        VStack(spacing: 3) {
-            switch style.displayMode {
-            case .bilingual:
-                if entry.isFinal {
-                    styledText(
-                        entry.primaryDisplayText,
-                        size: style.translationFontSize,
-                        weight: style.fontWeight.swiftUIWeight,
-                        color: style.translationColor.swiftUIColor,
-                        style: style,
-                        dimmed: entry.isTranslating && (entry.translatedText?.isEmpty ?? true)
-                    )
-                    if !entry.skippedTranslation, let translated = entry.translatedText, !translated.isEmpty {
-                        styledText(
-                            entry.sourceText,
-                            size: style.sourceFontSize,
-                            weight: .regular,
-                            color: style.sourceColor.swiftUIColor,
-                            style: style,
-                            dimmed: false
-                        )
-                    }
-                } else {
-                    styledText(
-                        entry.sourceText,
-                        size: style.sourceFontSize,
-                        weight: .regular,
-                        color: style.sourceColor.swiftUIColor,
-                        style: style,
-                        dimmed: true
-                    )
-                }
-
-            case .translationOnly:
-                if entry.isFinal {
-                    styledText(
-                        entry.primaryDisplayText,
-                        size: style.translationFontSize,
-                        weight: style.fontWeight.swiftUIWeight,
-                        color: style.translationColor.swiftUIColor,
-                        style: style,
-                        dimmed: entry.isTranslating && (entry.translatedText?.isEmpty ?? true)
-                    )
-                } else {
-                    styledText(
-                        entry.sourceText,
-                        size: max(14, style.translationFontSize * 0.8),
-                        weight: .regular,
-                        color: style.sourceColor.swiftUIColor,
-                        style: style,
-                        dimmed: true
-                    )
-                }
-
-            case .sourceOnly:
-                styledText(
-                    entry.sourceText,
-                    size: style.translationFontSize,
-                    weight: style.fontWeight.swiftUIWeight,
-                    color: style.translationColor.swiftUIColor,
-                    style: style,
-                    dimmed: !entry.isFinal
-                )
-            }
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
@@ -192,9 +147,8 @@ public struct SubtitleOverlayView: View {
         let baseFont = Font.system(size: size, weight: weight, design: style.fontFamily.swiftUIDesign)
         let core = Text(text)
             .font(baseFont)
-            .foregroundStyle(color.opacity(dimmed ? 0.72 : 1.0))
-            .lineLimit(4)
-            .truncationMode(.head)
+            .foregroundStyle(color.opacity(dimmed ? 0.78 : 1.0))
+            .lineSpacing(4)
             .fixedSize(horizontal: false, vertical: true)
 
         Group {
@@ -228,8 +182,7 @@ public struct SubtitleOverlayView: View {
                 Text(text)
                     .font(font)
                     .foregroundStyle(outlineColor)
-                    .lineLimit(4)
-                    .truncationMode(.head)
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .offset(x: offsets[idx].0, y: offsets[idx].1)
             }

@@ -23,7 +23,7 @@ public final class AudioActivityGate: @unchecked Sendable {
         sampleRate: Int = 16_000,
         voiceAmplitudeThreshold: Int16 = 320,
         preRollMs: Int = 400,
-        pauseCommitMs: Int = 650,
+        pauseCommitMs: Int = 850,
         idleDisconnectSeconds: Double = 20.0
     ) {
         self.sampleRate = sampleRate

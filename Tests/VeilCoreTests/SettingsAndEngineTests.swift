@@ -339,6 +339,103 @@ struct SettingsAndEngineTests {
         try await Task.sleep(nanoseconds: 50_000_000)
         #expect(vm.phase == .listening)
     }
+
+    @MainActor
+    @Test("VeilViewModel renderedCaption keeps prior translation stable while next sentence is translating")
+    func stableCaptionSlotDoesNotFlashUntranslatedEnglish() async throws {
+        let suiteName = "ai.hexly.veil.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            let plistPath = (NSHomeDirectory() as NSString)
+                .appendingPathComponent("Library/Preferences/\(suiteName).plist")
+            try? FileManager.default.removeItem(atPath: plistPath)
+        }
+
+        let monitor = FakeOutputMonitor(initial: OutputDeviceSnapshot(
+            deviceID: 1,
+            deviceUID: "Speaker",
+            deviceName: "Speaker",
+            isRunning: true,
+            nominalSampleRate: 48_000
+        ))
+        let capture = FakeAudioCapture()
+        let sttClient = FakeSttClient()
+        let translator = ControlledTranslator()
+        let resolvedLarky = ResolvedLarkyConfig(
+            baseUrl: "https://gw.example.com/mai",
+            apiKey: "lky_test",
+            streamingModel: "",
+            baseUrlSource: .custom,
+            apiKeySource: .custom
+        )
+
+        var settings = VeilSettings()
+        settings.style.maxVisibleLines = 1
+        settings.style.displayMode = .bilingual
+        let store = VeilSettingsStore(userDefaults: defaults)
+        store.save(settings)
+
+        let engine = SubtitleEngine(
+            settings: settings,
+            outputMonitor: monitor,
+            audioCapture: capture,
+            sttClient: sttClient,
+            translationClient: translator,
+            larkyResolver: { _ in resolvedLarky }
+        )
+        let vm = VeilViewModel(store: store, engine: engine)
+        vm.start()
+        defer { vm.stop() }
+
+        try await Task.sleep(nanoseconds: 40_000_000)
+        capture.emitPCM([Int16](repeating: 1500, count: 1600))
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        // Sentence 1 completes translation
+        translator.setDelay(nanoseconds: 5_000_000)
+        sttClient.emitEvent(.delta("First spoken sentence arrives now."))
+        try await Task.sleep(nanoseconds: 60_000_000)
+        #expect(vm.renderedCaption.primaryLines == ["译：First spoken sentence arrives now."])
+
+        // Sentence 2 graduates while translation is still pending, plus live draft for sentence 3
+        translator.setDelay(nanoseconds: 250_000_000)
+        sttClient.emitEvent(.delta("Second spoken sentence is translating."))
+        sttClient.emitEvent(.intermediate("Third phrase starting"))
+        try await Task.sleep(nanoseconds: 40_000_000)
+
+        // Primary translation slot stays rock-solid on sentence 1 (no English flash!) while source shows draft
+        #expect(vm.renderedCaption.primaryLines == ["译：First spoken sentence arrives now."])
+        #expect(vm.renderedCaption.liveSourceLine == "Third phrase starting")
+        #expect(vm.renderedCaption.liveSourceIsDraft == true)
+    }
+}
+
+private final class ControlledTranslator: TranslationClientProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var delayNs: UInt64 = 5_000_000
+
+    func setDelay(nanoseconds: UInt64) {
+        lock.withLock { delayNs = nanoseconds }
+    }
+
+    func translateStream(
+        text: String,
+        targetLanguage: TargetLanguage,
+        recentContext: [String],
+        config: TranslationConfig,
+        onPartial: @escaping @Sendable (String) -> Void
+    ) async throws -> String {
+        let wait = lock.withLock { delayNs }
+        try await Task.sleep(nanoseconds: wait)
+        let out = "译：\(text)"
+        onPartial(out)
+        return out
+    }
+
+    func probe(config: TranslationConfig) async -> ConnectionProbeResult {
+        ConnectionProbeResult(ok: true, latencyMs: 5, message: "ok")
+    }
 }
 
 private final class EngineTestClock: @unchecked Sendable {

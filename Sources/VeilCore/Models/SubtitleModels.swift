@@ -256,6 +256,32 @@ public struct SubtitleEntry: Identifiable, Equatable, Sendable {
         }
         return sourceText
     }
+
+    public var readyTranslationText: String? {
+        if skippedTranslation {
+            return sourceText
+        }
+        if let translatedText, !translatedText.isEmpty {
+            return translatedText
+        }
+        return nil
+    }
+}
+
+public struct RenderedCaptionSlot: Equatable, Sendable {
+    public let primaryLines: [String]
+    public let liveSourceLine: String?
+    public let liveSourceIsDraft: Bool
+
+    public init(primaryLines: [String], liveSourceLine: String?, liveSourceIsDraft: Bool) {
+        self.primaryLines = primaryLines
+        self.liveSourceLine = liveSourceLine
+        self.liveSourceIsDraft = liveSourceIsDraft
+    }
+
+    public var isEmpty: Bool {
+        primaryLines.isEmpty && (liveSourceLine?.isEmpty ?? true)
+    }
 }
 
 public struct ConnectionProbeResult: Equatable, Sendable {

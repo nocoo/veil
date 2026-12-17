@@ -218,9 +218,9 @@ public final class SubtitleSegmenter: @unchecked Sendable {
     private var lastInterimSignature = ""
 
     public init(
-        minSentenceScore: Double = 14,
-        clauseSplitScore: Double = 72,
-        hardCapScore: Double = 135
+        minSentenceScore: Double = 22,
+        clauseSplitScore: Double = 80,
+        hardCapScore: Double = 140
     ) {
         self.minSentenceScore = minSentenceScore
         self.clauseSplitScore = clauseSplitScore

@@ -75,11 +75,12 @@ public struct SubtitleStyle: Codable, Equatable, Sendable {
     public var maxWidthRatio: Double
     public var bottomOffsetRatio: Double
     public var horizontalOffsetRatio: Double
+    public var preferredScreenName: String
     public var fadeOutDelaySeconds: Double
 
     public init(
         displayMode: SubtitleDisplayMode = .bilingual,
-        maxVisibleLines: Int = 2,
+        maxVisibleLines: Int = 1,
         fontFamily: SubtitleFontFamily = .system,
         fontWeight: SubtitleFontWeight = .semibold,
         translationFontSize: Double = 26,
@@ -101,10 +102,11 @@ public struct SubtitleStyle: Codable, Equatable, Sendable {
         maxWidthRatio: Double = 0.68,
         bottomOffsetRatio: Double = 0.08,
         horizontalOffsetRatio: Double = 0.0,
+        preferredScreenName: String = "",
         fadeOutDelaySeconds: Double = 8.0
     ) {
         self.displayMode = displayMode
-        self.maxVisibleLines = max(1, min(4, maxVisibleLines))
+        self.maxVisibleLines = max(1, min(3, maxVisibleLines))
         self.fontFamily = fontFamily
         self.fontWeight = fontWeight
         self.translationFontSize = max(14, min(56, translationFontSize))
@@ -126,11 +128,44 @@ public struct SubtitleStyle: Codable, Equatable, Sendable {
         self.maxWidthRatio = max(0.28, min(0.95, maxWidthRatio))
         self.bottomOffsetRatio = max(0.0, min(0.85, bottomOffsetRatio))
         self.horizontalOffsetRatio = max(-0.42, min(0.42, horizontalOffsetRatio))
+        self.preferredScreenName = preferredScreenName
         self.fadeOutDelaySeconds = max(0, min(60, fadeOutDelaySeconds))
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = SubtitleStyle()
+        self.init(
+            displayMode: try c.decodeIfPresent(SubtitleDisplayMode.self, forKey: .displayMode) ?? d.displayMode,
+            maxVisibleLines: try c.decodeIfPresent(Int.self, forKey: .maxVisibleLines) ?? d.maxVisibleLines,
+            fontFamily: try c.decodeIfPresent(SubtitleFontFamily.self, forKey: .fontFamily) ?? d.fontFamily,
+            fontWeight: try c.decodeIfPresent(SubtitleFontWeight.self, forKey: .fontWeight) ?? d.fontWeight,
+            translationFontSize: try c.decodeIfPresent(Double.self, forKey: .translationFontSize) ?? d.translationFontSize,
+            sourceFontSize: try c.decodeIfPresent(Double.self, forKey: .sourceFontSize) ?? d.sourceFontSize,
+            translationColor: try c.decodeIfPresent(RGBAColor.self, forKey: .translationColor) ?? d.translationColor,
+            sourceColor: try c.decodeIfPresent(RGBAColor.self, forKey: .sourceColor) ?? d.sourceColor,
+            backgroundColor: try c.decodeIfPresent(RGBAColor.self, forKey: .backgroundColor) ?? d.backgroundColor,
+            backgroundCornerRadius: try c.decodeIfPresent(Double.self, forKey: .backgroundCornerRadius) ?? d.backgroundCornerRadius,
+            horizontalPadding: try c.decodeIfPresent(Double.self, forKey: .horizontalPadding) ?? d.horizontalPadding,
+            verticalPadding: try c.decodeIfPresent(Double.self, forKey: .verticalPadding) ?? d.verticalPadding,
+            shadowEnabled: try c.decodeIfPresent(Bool.self, forKey: .shadowEnabled) ?? d.shadowEnabled,
+            shadowColor: try c.decodeIfPresent(RGBAColor.self, forKey: .shadowColor) ?? d.shadowColor,
+            shadowRadius: try c.decodeIfPresent(Double.self, forKey: .shadowRadius) ?? d.shadowRadius,
+            shadowOffsetX: try c.decodeIfPresent(Double.self, forKey: .shadowOffsetX) ?? d.shadowOffsetX,
+            shadowOffsetY: try c.decodeIfPresent(Double.self, forKey: .shadowOffsetY) ?? d.shadowOffsetY,
+            outlineEnabled: try c.decodeIfPresent(Bool.self, forKey: .outlineEnabled) ?? d.outlineEnabled,
+            outlineColor: try c.decodeIfPresent(RGBAColor.self, forKey: .outlineColor) ?? d.outlineColor,
+            outlineWidth: try c.decodeIfPresent(Double.self, forKey: .outlineWidth) ?? d.outlineWidth,
+            maxWidthRatio: try c.decodeIfPresent(Double.self, forKey: .maxWidthRatio) ?? d.maxWidthRatio,
+            bottomOffsetRatio: try c.decodeIfPresent(Double.self, forKey: .bottomOffsetRatio) ?? d.bottomOffsetRatio,
+            horizontalOffsetRatio: try c.decodeIfPresent(Double.self, forKey: .horizontalOffsetRatio) ?? d.horizontalOffsetRatio,
+            preferredScreenName: try c.decodeIfPresent(String.self, forKey: .preferredScreenName) ?? d.preferredScreenName,
+            fadeOutDelaySeconds: try c.decodeIfPresent(Double.self, forKey: .fadeOutDelaySeconds) ?? d.fadeOutDelaySeconds
+        )
+    }
+
     public mutating func clamp() {
-        maxVisibleLines = max(1, min(4, maxVisibleLines))
+        maxVisibleLines = max(1, min(3, maxVisibleLines))
         translationFontSize = max(14, min(56, translationFontSize))
         sourceFontSize = max(10, min(36, sourceFontSize))
         backgroundCornerRadius = max(0, min(36, backgroundCornerRadius))
@@ -150,6 +185,7 @@ public struct SubtitleStyle: Codable, Equatable, Sendable {
         let layoutWidth = maxWidthRatio
         let layoutBottom = bottomOffsetRatio
         let layoutHorizontal = horizontalOffsetRatio
+        let screenName = preferredScreenName
         let mode = displayMode
         let lines = maxVisibleLines
         let fade = fadeOutDelaySeconds
@@ -157,6 +193,7 @@ public struct SubtitleStyle: Codable, Equatable, Sendable {
         self.maxWidthRatio = layoutWidth
         self.bottomOffsetRatio = layoutBottom
         self.horizontalOffsetRatio = layoutHorizontal
+        self.preferredScreenName = screenName
         self.displayMode = mode
         self.maxVisibleLines = lines
         self.fadeOutDelaySeconds = fade

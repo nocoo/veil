@@ -148,9 +148,9 @@ public struct SettingsView: View {
                     }
 
                     Stepper(
-                        "最多显示行数：\(viewModel.settings.style.maxVisibleLines) 条",
+                        "最多显示句数：\(viewModel.settings.style.maxVisibleLines) 句",
                         value: $viewModel.settings.style.maxVisibleLines,
-                        in: 1...4
+                        in: 1...3
                     )
                 }
 
@@ -262,6 +262,13 @@ public struct SettingsView: View {
     private var positionTab: some View {
         Form {
             Section("屏幕位置与尺寸") {
+                Picker("固定显示屏幕", selection: $viewModel.settings.style.preferredScreenName) {
+                    Text("主屏幕（默认固定）").tag("")
+                    ForEach(viewModel.availableScreenNames, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                }
+
                 HStack {
                     Button(viewModel.isEditingLayout ? "完成屏幕上拖动调整" : "在屏幕上拖动调整位置") {
                         viewModel.toggleLayoutEditing()

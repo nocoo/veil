@@ -196,6 +196,24 @@ public struct PopoverControlView: View {
                 .frame(width: 140)
             }
 
+            if viewModel.availableScreenNames.count > 1 {
+                HStack {
+                    Text("显示屏幕")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("", selection: $viewModel.settings.style.preferredScreenName) {
+                        Text("主屏幕（固定）").tag("")
+                        ForEach(viewModel.availableScreenNames, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 140)
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("字号")

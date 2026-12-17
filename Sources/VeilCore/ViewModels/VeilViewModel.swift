@@ -80,6 +80,86 @@ public final class VeilViewModel {
         return Array(combined.suffix(maxLines))
     }
 
+    /// Stable movie-style caption layout:
+    /// - `primaryLines` only shows ready translations (never flashes raw untranslated English in the big slot).
+    /// - `liveSourceLine` tracks the current spoken utterance in place without shifting or pushing primary lines off screen.
+    public var renderedCaption: RenderedCaptionSlot {
+        let maxLines = settings.style.maxVisibleLines
+        let mode = settings.style.displayMode
+
+        if finalEntries.isEmpty && activeInterim == nil && isEditingLayout {
+            let preview = Array(Self.previewEntries.suffix(maxLines))
+            switch mode {
+            case .bilingual:
+                return RenderedCaptionSlot(
+                    primaryLines: preview.compactMap(\.readyTranslationText),
+                    liveSourceLine: preview.last?.sourceText,
+                    liveSourceIsDraft: false
+                )
+            case .translationOnly:
+                return RenderedCaptionSlot(
+                    primaryLines: preview.compactMap(\.readyTranslationText),
+                    liveSourceLine: nil,
+                    liveSourceIsDraft: false
+                )
+            case .sourceOnly:
+                return RenderedCaptionSlot(
+                    primaryLines: preview.map(\.sourceText),
+                    liveSourceLine: nil,
+                    liveSourceIsDraft: false
+                )
+            }
+        }
+
+        switch mode {
+        case .bilingual:
+            let readyTranslations = finalEntries.compactMap(\.readyTranslationText)
+            let primary = Array(readyTranslations.suffix(maxLines))
+            let sourceText: String?
+            let isDraft: Bool
+            if let interim = activeInterim, !interim.sourceText.isEmpty {
+                sourceText = interim.sourceText
+                isDraft = true
+            } else if let latestFinal = finalEntries.last, !latestFinal.skippedTranslation {
+                sourceText = latestFinal.sourceText
+                isDraft = false
+            } else {
+                sourceText = nil
+                isDraft = false
+            }
+            return RenderedCaptionSlot(
+                primaryLines: primary,
+                liveSourceLine: sourceText,
+                liveSourceIsDraft: isDraft
+            )
+
+        case .translationOnly:
+            let readyTranslations = finalEntries.compactMap(\.readyTranslationText)
+            let primary = Array(readyTranslations.suffix(maxLines))
+            return RenderedCaptionSlot(
+                primaryLines: primary,
+                liveSourceLine: nil,
+                liveSourceIsDraft: false
+            )
+
+        case .sourceOnly:
+            var lines = finalEntries.map(\.sourceText)
+            let draft = activeInterim?.sourceText
+            if let draft, !draft.isEmpty {
+                lines.append(draft)
+            }
+            return RenderedCaptionSlot(
+                primaryLines: Array(lines.suffix(maxLines)),
+                liveSourceLine: nil,
+                liveSourceIsDraft: activeInterim != nil
+            )
+        }
+    }
+
+    public var availableScreenNames: [String] {
+        NSScreen.screens.map(\.localizedName)
+    }
+
     public var shouldShowOverlay: Bool {
         if isEditingLayout {
             return true
@@ -90,7 +170,7 @@ public final class VeilViewModel {
         if isFadedOut {
             return false
         }
-        return !displayEntries.isEmpty
+        return !renderedCaption.isEmpty
     }
 
     public var menuBarStatusBadge: String {
