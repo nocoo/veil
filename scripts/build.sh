@@ -55,6 +55,7 @@ echo "==> Assembling Veil.app..."
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$EXECUTABLE" "$MACOS_DIR/Veil"
 cp "$PROJECT_DIR/Sources/Veil/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+swift "$SCRIPT_DIR/make-icon.swift" "$RESOURCES_DIR/AppIcon.icns"
 
 ENTITLEMENTS="$PROJECT_DIR/Sources/Veil/Resources/Veil.entitlements"
 echo "==> Signing Veil.app ($SIGN_IDENTITY)..."

@@ -1,9 +1,9 @@
-<p align="center">
-  <h1 align="center">Veil</h1>
-  <p align="center">躲在 macOS 菜单栏的全局实时翻译字幕浮窗</p>
-</p>
+<p align="center"><img src="logo.png" width="128" alt="Veil logo" /></p>
+<h1 align="center">Veil</h1>
+<p align="center">躲在 macOS 菜单栏的全局实时翻译字幕浮窗</p>
+<p align="center"><a href="docs/README.en.md">English</a></p>
 
-## 特性
+## 功能
 
 - **零打扰常驻 MenuBar**：`LSUIElement` 隐藏 Dock 图标，实时展示监听与 Snooze 倒计时状态。
 - **自动监听当前默认输出设备**：采用与 `lyre`、`roso` 一致的 `ScreenCaptureKit`（`SCStream`）全局捕获当前系统播放音频（内置扬声器、USB 音箱、耳机、AirPods 无缝跟随）+ Core Audio 播放活跃门控，无声音时不建连、零计费。
@@ -11,7 +11,7 @@
 - **覆盖任意窗口的置顶字幕**：`NSPanel`（`.screenSaver` + `.canJoinAllSpaces` + `.fullScreenAuxiliary`）稳定叠在全屏视频与任意应用之上，默认鼠标穿透，一键切换拖动调整位置与宽度。
 - **Snooze & 完整样式定制**：支持 5m / 15m / 30m / 1h / 手动暂停，支持位置、宽度、行数、字体、字号、文字颜色、背景色与透明度、圆角、阴影、描边、自动淡出与多套预设。
 
-## 快速开始
+## 使用
 
 ### 构建与测试
 
@@ -32,3 +32,7 @@ open build/release/Veil.app
 ## 文档
 
 - [架构设计](docs/01-architecture.md)
+
+## 许可证
+
+[MIT](LICENSE)
